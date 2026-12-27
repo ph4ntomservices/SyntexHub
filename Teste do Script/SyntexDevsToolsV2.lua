@@ -1,136 +1,7 @@
--- SYNTEX DEVS TOOLS V2 | Cole o arquivo inteiro na Command Bar do Studio em Edit.
--- Teste com Play. Use uma experiência de teste. Não instala conteúdo de terceiros.
+-- SYNTEX DEVS TOOLS 2.1 | cliente local ou instalação na Command Bar do Studio em Edit.
 local run=game:GetService("RunService")
-assert(run:IsStudio() and not run:IsRunning(),"Execute na Command Bar em modo de edição.")
-local serverParent=game:GetService("ServerScriptService")
-local clientParent=game:GetService("StarterPlayer"):WaitForChild("StarterPlayerScripts")
-local storage=game:GetService("ServerStorage")
-local name="SyntexDevsToolsV2"
-assert(not serverParent:FindFirstChild(name) and not clientParent:FindFirstChild(name),"V2 já instalada. Instalação interrompida para preservar seus scripts.")
-local catalog=storage:FindFirstChild("SyntexTestItems")
-assert(not catalog or catalog:IsA("Folder"),"Verifique ServerStorage.SyntexTestItems")
-local server=Instance.new("Script")
-local client=Instance.new("LocalScript")
-server.Name=name
-client.Name=name
-server:SetAttribute("EnableTestStorage",false)
-server.Source=[==[
--- SYNTEX DEVS TOOLS 2 | servidor exclusivo de teste no Studio
-if not game:GetService("RunService"):IsStudio() then return end
-local Players=game:GetService("Players")
-local RS=game:GetService("ReplicatedStorage")
-local catalog=game.ServerStorage:WaitForChild("SyntexTestItems")
-local bus=Instance.new("RemoteFunction")
-bus.Name="SyntexStudioV2"
-local events=Instance.new("RemoteEvent")
-events.Name="Events"
-events.Parent=bus
-local history,limited={},{}
-local function log(message)
-    local line=os.date("!%H:%M:%S").." UTC  "..message
-    table.insert(history,line)
-    if #history>100 then table.remove(history,1) end
-    events:FireAllClients(line)
-end
-local function watch(p)
-    log("Entrou: "..p.Name.." #"..p.UserId)
-    local function character(c)
-        local h=c:WaitForChild("Humanoid",8)
-        if h then h.Died:Connect(function() log(p.Name.." morreu") end) end
-        c.ChildAdded:Connect(function(t)
-            if t:IsA("Tool") then log(p.Name.." equipou "..t.Name) end
-        end)
-    end
-    local function bag(b)
-        if not b:IsA("Backpack") then return end
-        b.ChildAdded:Connect(function(t)
-            if t:IsA("Tool") then log(p.Name.." • entrada na mochila: "..t.Name) end
-        end)
-    end
-    p.ChildAdded:Connect(bag)
-    for _,child in ipairs(p:GetChildren()) do bag(child) end
-    p.CharacterAdded:Connect(character)
-    if p.Character then task.spawn(character,p.Character) end
-end
-Players.PlayerAdded:Connect(watch)
-Players.PlayerRemoving:Connect(function(p) limited[p]=nil log("Saiu: "..p.Name) end)
-for _,p in ipairs(Players:GetPlayers()) do watch(p) end
-local function eligible(t)
-    return t:IsA("Tool") and t.Archivable and
-        (t.Parent==catalog or (t.Parent==workspace and t:GetAttribute("SyntexCollectible")==true))
-end
-local store
-if script:GetAttribute("EnableTestStorage")==true then
-    pcall(function() store=game:GetService("DataStoreService"):GetDataStore("SyntexStudioOnlyV2") end)
-end
--- Mudanças no primeiro nível do mapa, sem percorrer a cena inteira.
-workspace.ChildAdded:Connect(function(obj) log("Workspace + "..obj.Name.." ["..obj.ClassName.."]") end)
-workspace.ChildRemoved:Connect(function(obj) log("Workspace − "..obj.Name.." ["..obj.ClassName.."]") end)
-bus.OnServerInvoke=function(p,op,name,raw)
-    if op=="attached" then
-        local result={}
-        if typeof(name)=="Instance" and name:IsA("BasePart") and name:IsDescendantOf(workspace) then
-            for _,obj in ipairs(name:GetDescendants()) do
-                if obj:IsA("LuaSourceContainer") then table.insert(result,obj:GetFullName()) end
-            end
-        end
-        return result
-    end
-    if op=="load" or op=="save" then
-        if not store then return false end
-        local key="studio_"..p.UserId
-        if op=="load" then
-            local ok,data=pcall(function() return store:GetAsync(key) end)
-            return ok and data or false
-        end
-        if type(name)~="string" or #name>50 or not (name=="Config/interface.json" or name:match("^Builds/[%w_%-]+%.json$"))
-            or type(raw)~="string" or #raw>60000 then return false end
-        local ok,result=pcall(function()
-            return store:UpdateAsync(key,function(data)
-                data=data or {}
-                local count=0
-                for _ in pairs(data) do count+=1 end
-                if count>=30 and not data[name] then return nil end
-                data[name]=raw
-                return data
-            end)
-        end)
-        return ok and result~=nil
-    end
-    if op=="history" then return history end
-    if op=="list" then
-        local result={}
-        for _,folder in ipairs({catalog,workspace}) do
-            for _,t in ipairs(folder:GetChildren()) do
-                if eligible(t) then
-                    table.insert(result,{name=t.Name,path=t:GetFullName(),source=folder==catalog and "catalog" or "world"})
-                end
-            end
-        end
-        return result
-    end
-    if op~="catalog" and op~="world" and op~="duplicate" then return "Operação inválida" end
-    if typeof(name)~="string" then return "Nome inválido" end
-    local folder=op=="world" and workspace or catalog
-    local t=folder:FindFirstChild(name)
-    local bag=p:FindFirstChildOfClass("Backpack")
-    if not t or not eligible(t) or not bag then return "Item indisponível" end
-    if (limited[p] or 0)>os.clock() then return "Aguarde um instante" end
-    if #bag:GetChildren()>=40 then return "Limite de teste: 40" end
-    local owned=bag:FindFirstChild(name) or (p.Character and p.Character:FindFirstChild(name))
-    if op=="duplicate" then
-        if not owned or not owned:IsA("Tool") then return "Pegue o item primeiro" end
-    elseif owned then return "Já está no inventário" end
-    limited[p]=os.clock()+0.45
-    local clone=t:Clone()
-    clone.Parent=bag
-    log(p.Name..(op=="duplicate" and " duplicou " or " recebeu ")..t:GetFullName())
-    return "Entregue: "..name
-end
-bus.Parent=RS
-]==]
-client.Source=[==[
-if not game:GetService("RunService"):IsStudio() then return end
+local source=[==[
+local studio=game:GetService("RunService"):IsStudio()
 -- SYNTEX DEVS TOOLS V2 | LocalScript em StarterPlayerScripts
 -- Interface independente. Preferências válidas durante esta sessão.
 --// SERVICES
@@ -144,7 +15,7 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 --// CONFIGURATION
 local CONFIG = {
     Name = "SYNTEX DEVS TOOLS",
-    Version = "2.0.0",
+    Version = "2.1.0",
 
 
     Theme = {
@@ -317,7 +188,7 @@ corner(badge,10)
 spectrum(badge,T.Purple,T.Magenta,T.Purple)
 text(badge,"</>",px(0,0),dim(1,0,1,0),17,T.White,true,true)
 local title=text(header,CONFIG.Name,px(56,7),dim(1,-148,0,22),15,T.White,true)
-text(header,"STUDIO   /   V"..CONFIG.Version,px(56,28),dim(1,-148,0,18),11,T.Lavender,true)
+text(header,(studio and "STUDIO" or "LOCAL").."   /   V"..CONFIG.Version,px(56,28),dim(1,-148,0,18),11,T.Lavender,true)
 local minimize = button(header, "—", dim(1,-88,0,8), px(37,38), T.SurfaceLight)
 local close = button(header, "×", dim(1,-45,0,8), px(37,38), T.SurfaceLight)
 close.TextSize = 22
@@ -485,7 +356,48 @@ confirm.Activated:Connect(function() gui:Destroy() end)
 
 
 local Http=game:GetService("HttpService")
-local bus=game.ReplicatedStorage:WaitForChild("SyntexStudioV2",6)
+local bus=studio and game.ReplicatedStorage:WaitForChild("SyntexStudioV2",6) or nil
+-- Apenas os arquivos JSON da própria ferramenta.
+local base="SyntexDevsTools"
+local disk=false
+if not studio and makefolder and isfolder and writefile and readfile and listfiles then
+    disk=pcall(function()
+        for _,path in ipairs({base,base.."/Builds",base.."/Config"}) do
+            if not isfolder(path) then makefolder(path) end
+            assert(isfolder(path))
+        end
+    end)
+end
+local function allowed(key)
+    return key=="Config/interface.json" or (#key<=48 and key:match("^Builds/[%w_%-]+%.json$")~=nil)
+end
+local function readLocal()
+    local out={}
+    if not disk then return out end
+    local function read(key)
+        if not allowed(key) then return end
+        local ok,data=pcall(readfile,base.."/"..key)
+        if ok and type(data)=="string" and #data<=60000 then out[key]=data end
+    end
+    read("Config/interface.json")
+    local ok,entries=pcall(listfiles,base.."/Builds")
+    if ok and type(entries)=="table" then
+        for _,path in ipairs(entries) do
+            local name=path:gsub("\\","/"):match("([^/]+)$")
+            if name then read("Builds/"..name) end
+        end
+    end
+    return out
+end
+local function writeLocal(key,raw)
+    if not disk or not allowed(key) or #raw>60000 then return false end
+    local path=base.."/"..key
+    local ok=pcall(function()
+        writefile(path,raw)
+        assert(readfile(path)==raw)
+    end)
+    return ok
+end
 local views={}
 for i,page in ipairs(pages) do views[i]=scroll(page,0) end
 local function clear(view)
@@ -516,7 +428,9 @@ end
 local function selectable(view,key,value)
     label(view,key)
     local box=input(view,"",tostring(value))
-    box.Focused:Connect(function() task.defer(function()
+    box.Focused:Connect(function()
+        if not studio and setclipboard and pcall(setclipboard,tostring(value)) then box.PlaceholderText="Copiado" end
+        task.defer(function()
         if box.Parent then box.CursorPosition=#box.Text+1 box.SelectionStart=1 end
     end) end)
     box.FocusLost:Connect(function() box.Text=tostring(value) end)
@@ -579,7 +493,33 @@ refresh[6]=redraw
 if bus then
     logs=request("history") or {}
     listen(bus.Events.OnClientEvent,log)
-else log("Servidor de teste indisponível.") end
+else
+    local function event(value)
+        log(os.date("!%H:%M:%S").." UTC  "..value)
+    end
+    event("Modo local • eventos visíveis no cliente")
+    listen(Players.PlayerAdded,function(p) event("Entrou: "..p.Name) end)
+    listen(Players.PlayerRemoving,function(p) event("Saiu: "..p.Name) end)
+    local function monitorCharacter(c)
+        local h=c:FindFirstChildOfClass("Humanoid") or c:WaitForChild("Humanoid",5)
+        if h and gui.Parent then listen(h.Died,function() event("Seu personagem morreu") end) end
+    end
+    local function monitorBag(bag)
+        if not bag:IsA("Backpack") then return end
+        local function change(t,verb)
+            if not t:IsA("Tool") then return end
+            event(verb..t.Name)
+            if active==3 then task.defer(function() if gui.Parent and active==3 then refresh[3]() end end) end
+        end
+        listen(bag.ChildAdded,function(t) change(t,"Entrada na mochila: ") end)
+        listen(bag.ChildRemoved,function(t) change(t,"Saída da mochila: ") end)
+    end
+    listen(LocalPlayer.CharacterAdded,monitorCharacter)
+    listen(LocalPlayer.ChildAdded,monitorBag)
+    if LocalPlayer.Character then task.spawn(monitorCharacter,LocalPlayer.Character) end
+    local bag=LocalPlayer:FindFirstChildOfClass("Backpack")
+    if bag then monitorBag(bag) end
+end
 
 refresh[3]=function()
     clear(items)
@@ -588,6 +528,11 @@ refresh[3]=function()
         for _,t in ipairs(parent:GetChildren()) do
             if t:IsA("Tool") then label(items,t.Name.." • "..parent.Name,T.White) end
         end
+    end
+    if not bus then
+        action(items,"Atualizar inventário",refresh[3])
+        label(items,"Modo local • somente ferramentas da sua mochila e do personagem.")
+        return
     end
     action(items,"Atualizar inventário e catálogo",refresh[3])
     local list=request("list")
@@ -669,6 +614,7 @@ refresh[4]=function()
     for k,v in pairs(part:GetAttributes()) do table.insert(fields,"@"..k.." = "..tostring(v)) end
     selectable(map,"Resumo das propriedades",table.concat(fields," | "))
     for i=3,#fields do label(map,fields[i],T.White) end
+    if studio then
     label(map,"SCRIPTS ANEXADOS • a presença não prova controle da peça")
     local attached={}
     for _,obj in ipairs(part:GetDescendants()) do
@@ -679,6 +625,7 @@ refresh[4]=function()
     for _,path in ipairs(paths) do attached[path]=true end
     for path in pairs(attached) do selectable(map,"Localizar no Explorer do Studio",path) end
     if not next(attached) then label(map,"Nenhum script visível dentro desta peça.") end
+    end
     action(map,"Atualizar propriedades",refresh[4])
     action(map,"Limpar seleção",function() choose(nil) refresh[4]() end)
 end
@@ -798,6 +745,7 @@ end
 local function save(name,raw)
     if #raw>60000 then return note("Arquivo grande demais.") end
     archive[name]=raw
+    if not studio and writeLocal(name,raw) then note("Salvo em "..base.."/"..name) return end
     local durable=request("save",name,raw)
     note(durable==true and "Salvo no DataStore de teste" or "Somente na sessão • exporte o JSON")
 end
@@ -806,7 +754,7 @@ refresh[7]=function()
     local oldName=nameField and nameField.Text or "MinhaBuild"
     local oldRaw=rawField and rawField.Text or ""
     clear(files)
-    label(files,"ARQUIVOS   /   sessão e JSON portátil")
+    label(files,disk and "ARQUIVOS   /   SyntexDevsTools" or "ARQUIVOS   /   sessão e JSON portátil")
     nameField=input(files,"Nome da construção",oldName)
     action(files,"Salvar construção atual",function()
         local name=nameField.Text
@@ -850,17 +798,17 @@ end
 refresh[2]=function()
     clear(info)
     label(info,LocalPlayer.DisplayName.."   @"..LocalPlayer.Name.."   /   "..LocalPlayer.UserId,T.White)
-    label(info,"Studio • "..(bus and "servidor conectado" or "sem servidor").." • "..#blocks().." blocos locais")
-    label(info,"Em Servidor e Map/3D, toque em um campo para selecionar o texto e copiar. Em Itens, use Tools de teste com nomes únicos.")
+    label(info,(studio and "Studio • " or "Cliente • ")..(bus and "servidor conectado" or (disk and "arquivos locais" or "sessão")).." • "..#blocks().." blocos locais")
+    label(info,"Em Servidor e Map/3D, toque em um campo para selecionar o texto e copiar. Em Itens, confira sua mochila.")
     label(info,"Em Map/3D, selecione uma peça no mundo. Em Construir, edite apenas os blocos locais. Salve ou exporte em Arquivos antes de fechar.")
-    label(info,"O Console registra entrada, saída, mortes, ferramentas equipadas, mochila, entregas e mudanças no primeiro nível do Workspace.")
+    if not bus then label(info,"O console acompanha entrada e saída de jogadores, sua morte e mudanças na mochila.") else label(info,"O Console registra entrada, saída, mortes, ferramentas equipadas, mochila, entregas e mudanças no primeiro nível do Workspace.") end
     action(info,"Animações: "..(motion and "ativas" or "desligadas"),function() motion=not motion refresh[2]() end)
     action(info,"Fundo: "..(animated and motion and "ativo" or "pausado"),function() animated=not animated refresh[2]() end)
     action(info,"Centralizar janela",function() centered=true resize() end)
 end
 selectTab(1)
 task.spawn(function()
-    local saved=request("load")
+    local saved=studio and request("load") or readLocal()
     if type(saved)=="table" then
         for k,v in pairs(saved) do if not archive[k] then archive[k]=v end end
         if archive["Config/interface.json"] then loadPreferences(archive["Config/interface.json"]) end
@@ -868,6 +816,141 @@ task.spawn(function()
     end
 end)
 ]==]
+if run:IsRunning() and run:IsClient() then
+    assert(loadstring,"O cliente não permite compilar Luau.")
+    local start,reason=loadstring(source)
+    assert(start,reason)
+    return start()
+end
+assert(run:IsStudio() and not run:IsRunning(),"Execute na Command Bar em modo de edição.")
+local serverParent=game:GetService("ServerScriptService")
+local clientParent=game:GetService("StarterPlayer"):WaitForChild("StarterPlayerScripts")
+local storage=game:GetService("ServerStorage")
+local name="SyntexDevsToolsV2"
+assert(not serverParent:FindFirstChild(name) and not clientParent:FindFirstChild(name),"V2 já instalada. Instalação interrompida para preservar seus scripts.")
+local catalog=storage:FindFirstChild("SyntexTestItems")
+assert(not catalog or catalog:IsA("Folder"),"Verifique ServerStorage.SyntexTestItems")
+local server=Instance.new("Script")
+local client=Instance.new("LocalScript")
+server.Name=name
+client.Name=name
+server:SetAttribute("EnableTestStorage",false)
+server.Source=[==[
+-- SYNTEX DEVS TOOLS 2 | servidor exclusivo de teste no Studio
+if not game:GetService("RunService"):IsStudio() then return end
+local Players=game:GetService("Players")
+local RS=game:GetService("ReplicatedStorage")
+local catalog=game.ServerStorage:WaitForChild("SyntexTestItems")
+local bus=Instance.new("RemoteFunction")
+bus.Name="SyntexStudioV2"
+local events=Instance.new("RemoteEvent")
+events.Name="Events"
+events.Parent=bus
+local history,limited={},{}
+local function log(message)
+    local line=os.date("!%H:%M:%S").." UTC  "..message
+    table.insert(history,line)
+    if #history>100 then table.remove(history,1) end
+    events:FireAllClients(line)
+end
+local function watch(p)
+    log("Entrou: "..p.Name.." #"..p.UserId)
+    local function character(c)
+        local h=c:WaitForChild("Humanoid",8)
+        if h then h.Died:Connect(function() log(p.Name.." morreu") end) end
+        c.ChildAdded:Connect(function(t)
+            if t:IsA("Tool") then log(p.Name.." equipou "..t.Name) end
+        end)
+    end
+    local function bag(b)
+        if not b:IsA("Backpack") then return end
+        b.ChildAdded:Connect(function(t)
+            if t:IsA("Tool") then log(p.Name.." • entrada na mochila: "..t.Name) end
+        end)
+    end
+    p.ChildAdded:Connect(bag)
+    for _,child in ipairs(p:GetChildren()) do bag(child) end
+    p.CharacterAdded:Connect(character)
+    if p.Character then task.spawn(character,p.Character) end
+end
+Players.PlayerAdded:Connect(watch)
+Players.PlayerRemoving:Connect(function(p) limited[p]=nil log("Saiu: "..p.Name) end)
+for _,p in ipairs(Players:GetPlayers()) do watch(p) end
+local function eligible(t)
+    return t:IsA("Tool") and t.Archivable and
+        (t.Parent==catalog or (t.Parent==workspace and t:GetAttribute("SyntexCollectible")==true))
+end
+local store
+if script:GetAttribute("EnableTestStorage")==true then
+    pcall(function() store=game:GetService("DataStoreService"):GetDataStore("SyntexStudioOnlyV2") end)
+end
+-- Mudanças no primeiro nível do mapa, sem percorrer a cena inteira.
+workspace.ChildAdded:Connect(function(obj) log("Workspace + "..obj.Name.." ["..obj.ClassName.."]") end)
+workspace.ChildRemoved:Connect(function(obj) log("Workspace − "..obj.Name.." ["..obj.ClassName.."]") end)
+bus.OnServerInvoke=function(p,op,name,raw)
+    if op=="attached" then
+        local result={}
+        if typeof(name)=="Instance" and name:IsA("BasePart") and name:IsDescendantOf(workspace) then
+            for _,obj in ipairs(name:GetDescendants()) do
+                if obj:IsA("LuaSourceContainer") then table.insert(result,obj:GetFullName()) end
+            end
+        end
+        return result
+    end
+    if op=="load" or op=="save" then
+        if not store then return false end
+        local key="studio_"..p.UserId
+        if op=="load" then
+            local ok,data=pcall(function() return store:GetAsync(key) end)
+            return ok and data or false
+        end
+        if type(name)~="string" or #name>50 or not (name=="Config/interface.json" or name:match("^Builds/[%w_%-]+%.json$"))
+            or type(raw)~="string" or #raw>60000 then return false end
+        local ok,result=pcall(function()
+            return store:UpdateAsync(key,function(data)
+                data=data or {}
+                local count=0
+                for _ in pairs(data) do count+=1 end
+                if count>=30 and not data[name] then return nil end
+                data[name]=raw
+                return data
+            end)
+        end)
+        return ok and result~=nil
+    end
+    if op=="history" then return history end
+    if op=="list" then
+        local result={}
+        for _,folder in ipairs({catalog,workspace}) do
+            for _,t in ipairs(folder:GetChildren()) do
+                if eligible(t) then
+                    table.insert(result,{name=t.Name,path=t:GetFullName(),source=folder==catalog and "catalog" or "world"})
+                end
+            end
+        end
+        return result
+    end
+    if op~="catalog" and op~="world" and op~="duplicate" then return "Operação inválida" end
+    if typeof(name)~="string" then return "Nome inválido" end
+    local folder=op=="world" and workspace or catalog
+    local t=folder:FindFirstChild(name)
+    local bag=p:FindFirstChildOfClass("Backpack")
+    if not t or not eligible(t) or not bag then return "Item indisponível" end
+    if (limited[p] or 0)>os.clock() then return "Aguarde um instante" end
+    if #bag:GetChildren()>=40 then return "Limite de teste: 40" end
+    local owned=bag:FindFirstChild(name) or (p.Character and p.Character:FindFirstChild(name))
+    if op=="duplicate" then
+        if not owned or not owned:IsA("Tool") then return "Pegue o item primeiro" end
+    elseif owned then return "Já está no inventário" end
+    limited[p]=os.clock()+0.45
+    local clone=t:Clone()
+    clone.Parent=bag
+    log(p.Name..(op=="duplicate" and " duplicou " or " recebeu ")..t:GetFullName())
+    return "Entregue: "..name
+end
+bus.Parent=RS
+]==]
+client.Source=source
 if not catalog then
     catalog=Instance.new("Folder")
     catalog.Name="SyntexTestItems"
